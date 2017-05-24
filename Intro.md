@@ -36,8 +36,6 @@ Since this feels so familiar already, let's do something new: we are going to cr
 
 Let's make a counter event that indicates how many times a button was clicked.  In common FRP libraries, each event has many functions attached to it, such as `<$>`, `filter`, `reduce`, etc.  When you call one of these functions, such as `(<$> f click-event)`, it returns a **new event** based on the click event.  It does not modify the original click event in any way.  This is a property called **immutability**, and it goes together with FRP events just like pancakes are good with syrup.  This allows us to chain functions like `(reduce g (<$> f click-event))`, or with a threading macro,
 
-<!-- TODO define <$> -->
-
 ```clojure
 (->> click-event
   (<$> f)
@@ -54,7 +52,7 @@ Let's make a counter event that indicates how many times a button was clicked.  
 counter-event: ---1----2--3----4------5-->
 ```
 
-The `<$> f` replaces (into the new event) each emitted vlue according to a function `f` you provide.  In our case, we fmapped to the number 1 on each click.  The `reduce g` aggregates all previous values on the event, producing value `(g accumulated current)`, where `g` was simply the add function in this example.  Then, `counter-event` emits the total number of clicks whenever a click happens.
+The `<$> f` replaces (into the new event) each occurrence value according to a function `f` you provide.  In our case, we fmapped to the number 1 on each click.  The `reduce g` aggregates all previous values on the event, producing value `(g accumulated current)`, where `g` was simply the add function in this example.  Then, `counter-event` emits the total number of clicks whenever a click happens.
 
 I hope you enjoy the beauty of this approach.  This example is just the tip of the iceberg: you can apply the same operations on different kinds of events, for instance, on an event of API responses; on the other hand, there are many other functions available.
 
@@ -73,11 +71,11 @@ a, b, c, d are return values
 
 An alternative way to represent behavior is a graph.  The horizontal axis is time.  Behavior takes time and returns some value.  Notice that behavior is defined on every point in time because it is a function.
 
-![Behavior](Behavior.png)
+![Behavior](img/Behavior.png)
 
 Compare this with an event.  If we were to represent an event on a graph like this, it would be a bunch of points.  At any given point in time, an event may or may not have a value.
 
-![Event](Event.png)
+![Event](img/Event.png)
 
 Let's make sure that this difference sinks in.  Take a click event for example.  Each individual click occurs instantly.  But other than those exact moments on which clicks happen, there's no click occurrence.
 
@@ -147,7 +145,225 @@ The demo for this is listed as "intro" at https://nodpexamples.github.io in case
 
 ![GitHub Who to follow suggestions box](WhoToFollow.png)
 
-TODO: write [great documentation](http://jacobian.org/writing/what-to-write/)
+## Programming with a graph
+
+We'll build the suggestion box by defining events and behaviors in terms of other events and behaviors.  If you think of events and behaviors as nodes, we are programming with a graph of connected events and behaviors in mind.  Conceptually, we will build a graph like this:
+
+![Graph](img/Graph.png)
+
+## Request and response
+
+**How do you approach this problem with FRP?**  Well, to start with, (almost) everything can be an event or behavior.  That's the FRP mantra.  Let's start with the easiest feature: "on startup, load 3 accounts data from the API".  There is nothing special here.  This is simply about (1) sending a request, (2) getting a response, and (3) rendering the response.  So let's go ahead and represent our request as an event.  At first this will feel like overkill, but we need to start from the basics, right?
+
+On startup we need to do only one request, so if we model it as an event, it will be an event with only one occurrence.  Later, we know we will have many requests happening, but for now, it is just one.
+
+```
+--a------->
+
+Where a is the string 'https://api.github.com/users'
+```
+
+This is an event of URLs that we want to request.  Whenever a request occurs, it tells us two thing: when and what.  "When" the request should be executed is when the event occurs.  "What" should be requested is the occurrence's value: a string containing the URL.
+
+To create such an event with an occurrence is very simple.
+
+```clojure
+(def request-event
+  (event "https://api.github.com/users"))
+```
+
+But now, that is just an event of strings, doing no operation.  So, we need to somehow make something happen when the event occurs.  That's done by subscribing the event.
+
+(on (fn [request-url]
+      (GET request-url
+       {:handler ;...
+       }))
+    request-event)
+
+Notice we are using a [cljs-ajax](https://github.com/JulianBirch/cljs-ajax) Ajax callback (which we assume you should know already) to handle the asynchrony of the request operation.  Because performing a request is impure, we want to do it with `on`, which is used for performing side effects.  After performing the request, we want to feed the response back into an event.
+
+What `{:handler response-event}` does is to feed response data into `response-event`.  We can use an event as a callback function.  This is pretty nice, and shows how events can be used to bridge the imperative world and FRP world.
+
+## The refresh button
+
+Every time the refresh button is clicked, the request event should have an occurrence of a new URL, so that we can get a new response.  We need to generate a random request.  Random number generation is done outside of the FRP world because getting a random value is impure.
+
+```
+(defn handle-click
+  [event*]
+  (.preventDefault event*)
+  (->> (js/Math.random)
+       (* 500)
+       int
+       (str endpoint "?since=")
+       request-event))
+
+;handle-click function will be used in :on-click in a view component
+```
+
+## Clearing the UI
+
+Until now, we have only touched a suggestion UI element on the rendering step that happens in the event's on.  Now with the refresh button, we have a problem: when you click "refresh", the current 3 suggestions are not cleared right away.  New suggestions come in only after a response has arrived.  But to make the UI look nice, we need to clean out the current suggestions when clicks happen on the refresh.
+
+```
+(def user-number
+  30)
+
+(defn handle-click
+  [event*]
+  (.preventDefault event*)
+  (response-event (repeat user-number {})) ;This line is added.
+  (->> (js/Math.random)
+       (* 500)
+       int
+       (str endpoint "?since=")
+       request-event))
+```
+
+We are simply making response-event emit `(repeat user-number {})` occurrence.  When rendering, we interpret `{}` as "no data", hence hiding its UI element.
+
+```
+The big picture is now:
+
+ refresh-event: ----------o---------o---->
+ request-event: -r--------r---------r---->
+response-event: -E--R-----E----R----E-R-->
+```
+
+where `E` stands for `(repeat user-number {})`, a sequence of empty maps.
+
+Events are not intuitive to combine.  So we first want to convert events to behaviors by using stepper.  As such:
+
+```
+   response-event: ------R----------->
+response-behavior: EEEEEEERRRRRRRRRRR>
+
+   closing-click-1-event: ------------c----->
+closing-count-1-behavior: 000000000000011111>
+```
+
+Now we can combine behaviors using `lift-a`.  We can lift a function and call it on `response-behavior` and `closing-count-1-behavior`, so that whenever the 'close 1' button is clicked, we get the latest response emitted and produce a new value of user.
+
+```
+(def user-1-behavior
+  ((lift-a (fn [response* & closing-count-1]
+                     (nth (cycle response*) closing-count-1)))
+    (stepper (repeat user-number {}) response)
+    closing-count-1-behavior))
+```
+
+## Wrapping up
+And we're done.  With some refactoring, the complete code for all this was:
+
+```
+(def suggestion-number
+  3)
+
+(def endpoint
+  "https://api.github.com/users")
+
+(def request
+  (frp/event endpoint))
+
+(def response
+  (frp/event))
+
+(def closings
+  (repeatedly suggestion-number frp/event))
+
+(def closing-counts
+  (map (comp (partial frp/stepper 0)
+             core/count)
+       closings))
+
+(def user-number
+  30)
+
+(def offset-counts
+  (->> suggestion-number
+       (quot user-number)
+       (range 0 user-number)
+       (map (fn [click-count offset]
+              (helpers/<$> (partial + offset) click-count))
+            closing-counts)))
+
+(def users
+  (apply (helpers/lift-a (fn [response* & offset-counts*]
+                           (map (partial nth (cycle response*))
+                                offset-counts*)))
+         (frp/stepper (repeat user-number {}) response)
+         offset-counts))
+
+(def link-style
+  {:display     "inline-block"
+   :margin-left "0.313em"})
+
+(defn get-user-component
+  [user* click]
+  [:li {:style {:align-items "center"
+                :display     "flex"
+                :padding     "0.313em"
+                :visibility  (helpers/casep user*
+                                            empty? "hidden"
+                                            "visible")}}
+   [:img {:src   (:avatar_url user*)
+          :style {:border-radius "1.25em"
+                  :height        "2.5em"
+                  :width         "2.5em"}}]
+   [:a {:href  (:html_url user*)
+        :style link-style}
+    (:login user*)]
+   [:a {:href     "#"
+        :on-click (fn [event*]
+                    (.preventDefault event*)
+                    (click unit/unit))
+        :style    link-style}
+    "x"]])
+
+(defn handle-click
+  [event*]
+  (.preventDefault event*)
+  (response (repeat user-number {}))
+  (->> (js/Math.random)
+       (* 500)
+       int
+       (str endpoint "?since=")
+       request))
+
+(def grey
+  "hsl(0, 0%, 93%)")
+
+(defn intro-component
+  [users*]
+  (s/setval s/END
+            (map get-user-component
+                 users*
+                 closings)
+            [:div {:style {:border (str "0.125em solid " grey)}}
+             [:div {:style {:background-color grey
+                            :padding          "0.313em"}}
+              [:h2 {:style {:display "inline-block"}}
+               "Who to follow"]
+              [:a {:href     "#"
+                   :on-click handle-click
+                   :style    {:margin-left "1.25em"}}
+               "refresh"]]]))
+
+(def intro
+  (helpers/<$> intro-component users))
+
+(frp/on (partial (helpers/flip GET) {:handler (comp response
+                                                    walk/keywordize-keys)})
+        request)
+```
+
+You can see this working example listed as "intro" at https://nodpexamples.github.io
+
+That piece of code is small but dense: it features management of multiple events and behaviors with proper separation of concerns and even caching of responses.  The functional style made the code look more declarative than imperative.  We are not giving a sequence of instructions to execute, but we are just telling what something is by defining relationships among events and behaviors.  For instance, we told the computer that users is the `offset-counts` behavior combined with the `response` behavior.
+
+Notice also the impressive absence of control flow elements such as `if`, `for` and `while`.  Instead, we have event functions such as `filter`, `reduce`, `<>` and many more to control the flow of an event-driven program.  This toolset of functions gives you more power in less code.
+
+<!-- TODO add "What comes next" section -->
 
 ---
 
