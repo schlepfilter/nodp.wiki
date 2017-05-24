@@ -63,11 +63,13 @@ If behaviors are so central to FRP, let's take a careful look at them.
 
 We capture these return values only **asynchronously** by defining a side-effecting operation that will execute when the behavior is sampled.  The "listening" to the behavior is called subscribing.  The operations we are defining are observers.  The behavior is the subject being observed.  This is precisely the [Observer Design Pattern](https://en.wikipedia.org/wiki/Observer_pattern).
 
+```
 aaabbbbccccddddd>
 
 a, b, c, d are return values
 
 > is the time line
+```
 
 An alternative way to represent behavior is a graph.  The horizontal axis is time.  Behavior takes time and returns some value.  Notice that behavior is defined on every point in time because it is a function.
 
@@ -235,11 +237,11 @@ where `E` stands for `(repeat user-number {})`, a sequence of empty maps.
 Events are not intuitive to combine.  So we first want to convert events to behaviors by using stepper.  As such:
 
 ```
-   response-event: ------R----------->
-response-behavior: EEEEEEERRRRRRRRRRR>
+       response-event: ------R----------->
+(response-behavior t): EEEEEEERRRRRRRRRRR>
 
-   closing-click-1-event: ------------c----->
-closing-count-1-behavior: 000000000000011111>
+       closing-click-1-event: ------------c----->
+(closing-count-1-behavior t): 000000000000011111>
 ```
 
 Now we can combine behaviors using `lift-a`.  We can lift a function and call it on `response-behavior` and `closing-count-1-behavior`, so that whenever the 'close 1' button is clicked, we get the latest response emitted and produce a new value of user.
